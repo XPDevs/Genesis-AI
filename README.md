@@ -137,6 +137,39 @@ You type something, the system matches it against keys or patterns, and returns 
 
 Want to build your own model? Copy the structure, tweak the keys, and save as JSON, and you are done.
 
+## Genesis-WordGen (the local Python model)
+
+Settings → Model → Upload Custom… → **Genesis-WordGen** chats with
+[XPDevs/Genesis-WordGen](https://github.com/XPDevs/Genesis-WordGen), the Python engine behind
+Genesis-SPT-7.0. That engine has no neural network and no pretrained weights: it parses your turn,
+plans a reply and speaks it one word at a time from counted token statistics (about 2.75 million
+counted cells, held as an interpolated 5-gram with absolute discounting).
+
+A static page cannot run Python, so the two meet at a small local bridge:
+
+```shell
+git clone https://github.com/XPDevs/Genesis-WordGen.git
+python3 tools/wordgen_bridge.py --wordgen Genesis-WordGen
+```
+
+Then open the chat, pick **Genesis-WordGen** in the custom model loader and press **Connect to
+WordGen** (default bridge URL `http://127.0.0.1:8765`). Every message is one `/chat` request; the
+bridge keeps a Genesis-WordGen session per browser conversation, so its dialogue memory — the
+focus topic, your name, the question it asked — carries across turns. With reasoning enabled the
+reply also lists the engine's own decision trace. The first bridge start counts the engine's corpus
+(about half a minute); later starts reuse `.wordgen-cache/`.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /health` | Engine name, version and what the loaded model counts |
+| `POST /chat` | `{"message": "…", "session": "…"}` → reply, intent, token probabilities, trace |
+| `POST /reset` | Forget one session's dialogue state |
+
+`tools/wordgen_bridge.py` uses only the Python standard library and the WordGen checkout you point
+it at (`--wordgen PATH`, or `WORDGEN_HOME`), and `--model FILE.gwm` loads a portable WordGen model
+bundle instead of the project's own data. It binds to `127.0.0.1` by default, so it is not exposed
+on your network.
+
 ## Error Messages
 
 ### 1. Safety Violation
