@@ -174,6 +174,12 @@ engine's own decision trace.
 | `js/gwm.js` | loads the Python runtime and a `.gwm` bundle, and exposes `GWM.load`/`GWM.chat` |
 | `js/gwm_runner.py` | the adapter that opens a bundle and answers turns inside the runtime |
 
+GitHub Pages runs Jekyll by default, and Jekyll hides any file whose name begins with an underscore —
+that included `js/wordgen/__init__.py`, so the page could not install the engine. The repository root
+carries an empty `.nojekyll` file, which turns Jekyll off so the package is served unchanged. If the
+page ever reports a missing `wordgen/__init__.py`, that file is absent from the deployed site: check
+that `.nojekyll` reached the branch that Pages builds.
+
 ## Error Messages
 
 ### 1. Safety Violation

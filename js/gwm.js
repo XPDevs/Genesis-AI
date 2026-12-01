@@ -61,7 +61,12 @@
             pyodide.FS.mkdirTree(HOME + "/wordgen");
             for (const name of files) {
                 const response = await fetch(ENGINE_BASE + name);
-                if (!response.ok) throw new Error(`Missing engine file wordgen/${name} (${response.status}).`);
+                if (!response.ok) {
+                    const hint = (response.status === 404 && name.startsWith("_"))
+                        ? " Files beginning with an underscore are skipped by Jekyll on GitHub Pages; the repository's .nojekyll file stops that, so make sure it is deployed."
+                        : "";
+                    throw new Error(`Missing engine file wordgen/${name} (${response.status}).${hint}`);
+                }
                 pyodide.FS.writeFile(`${HOME}/wordgen/${name}`, new Uint8Array(await response.arrayBuffer()));
             }
             pyodide.FS.writeFile(`${HOME}/gwm_runner.py`, await fetchText(RUNNER_URL));
