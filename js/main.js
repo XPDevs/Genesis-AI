@@ -690,7 +690,6 @@ function stopGeneration() {
     if (!aiState.isResponding) return;
     
     onnxStopFlag = true; // Stop ONNX generation if active
-    if (wordGenAbort) { try { wordGenAbort.abort(); } catch (e) {} wordGenAbort = null; } // Abandon the WordGen turn
     
     aiState.isResponding = false;
     if (window.speechSynthesis && window.speechSynthesis.speaking) {
@@ -3389,13 +3388,9 @@ async function sendMessage() {
 // --- DEVELOPER MODE ---
 let isCustomModelLoaded = false;
 
-// Genesis-WordGen state (a local Python engine reached through tools/wordgen_bridge.py)
-const WORDGEN_DEFAULT_ENDPOINT = "http://127.0.0.1:8765";
+// Genesis-WordGen state (a .gwm model opened in the page by js/gwm.js)
 let isWordGenModelLoaded = false;
-let wordGenEndpoint = WORDGEN_DEFAULT_ENDPOINT;
-let wordGenSessionId = null;
 let wordGenInfo = null;
-let wordGenAbort = null;
 let wordGenModelFile = null;
 
 function updateDevModalStatus() {
@@ -3477,6 +3472,8 @@ if (deleteConfirm) deleteConfirm.onclick = async () => {
 
 newChatBtn.onclick = async () => {
   if (isReadOnlyMode) return;
+  // A WordGen model keeps one turn of dialogue state; a new chat starts clean.
+  if (isWordGenModelLoaded && window.GWM) window.GWM.reset();
   let existingNewChat = chats.find(c => c.title === "New Chat" && c.messages.length === 0);
   if (existingNewChat) {
       activeChatId = existingNewChat.id;
@@ -3687,7 +3684,6 @@ async function switchModel(value) {
   isCustomModelLoaded = false;
   isOnnxModelLoaded = false;
   isWordGenModelLoaded = false;
-  wordGenSessionId = null;
   await DB.set("selectedModel", value);
   await loadModel(true);
   updateModelInfoDisplay();
@@ -3734,9 +3730,6 @@ if (modelSelect) {
 
     (async () => {
         modelSelect.value = await DB.get("selectedModel", defaultModel);
-        const savedEndpoint = await DB.get("wordgenEndpoint");
-        const wordGenInput = document.getElementById("wordGenUrlInput");
-        if (savedEndpoint && wordGenInput) wordGenInput.value = savedEndpoint;
     })();
 
     modelSelect.onchange = async () => {
@@ -4314,7 +4307,7 @@ document.querySelectorAll('.custom-model-tab').forEach(el => {
         if (wordGenPanel) wordGenPanel.style.display = activeCustomTab === 'wordgen' ? 'block' : 'none';
         if (customModelConfirmOk) {
             customModelConfirmOk.textContent = activeCustomTab === 'onnx' ? 'Load ONNX Model'
-                : activeCustomTab === 'wordgen' ? 'Connect to WordGen'
+                : activeCustomTab === 'wordgen' ? 'Load .gwm Model'
                 : 'Load Model';
             customModelConfirmOk.disabled = activeCustomTab === 'onnx';
         }
@@ -4705,58 +4698,13 @@ async function generateOnnxResponse(input, history) {
     return { role: 'ai', text: reply };
 }
 
-// --- Genesis-WordGen Local Bridge (Genesis-SPT-7.0) ---
+// --- Genesis-WordGen (.gwm models, opened and run in the page by js/gwm.js) ---
 function wordGenCountLabel(capacity) {
     const cells = capacity && (capacity.learned_units || capacity.cells);
     if (!cells) return "Local";
     if (cells >= 1000000) return (cells / 1000000).toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "M cells";
     if (cells >= 1000) return (cells / 1000).toFixed(1).replace(/\.0$/, "") + "K cells";
     return cells + " cells";
-}
-
-// One request to the bridge. GET when body is null, POST with a JSON body otherwise.
-async function wordGenFetch(base, path, options, timeoutMs) {
-    const controller = new AbortController();
-    wordGenAbort = controller;
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        const res = await fetch(base + path, Object.assign({ signal: controller.signal }, options));
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `The bridge answered ${res.status}.`);
-        return data;
-    } catch (err) {
-        if (err.name === "AbortError") {
-            const aborted = new Error(aiState.isResponding ? "The WordGen bridge did not answer in time." : "The turn was stopped.");
-            aborted.name = "AbortError";
-            throw aborted;
-        }
-        if (err instanceof TypeError) throw new Error(`Cannot reach the WordGen bridge at ${base}. Start tools/wordgen_bridge.py and try again.`);
-        throw err;
-    } finally {
-        clearTimeout(timer);
-        if (wordGenAbort === controller) wordGenAbort = null;
-    }
-}
-
-function wordGenBase() {
-    return (wordGenEndpoint || WORDGEN_DEFAULT_ENDPOINT).replace(/\/+$/, "");
-}
-
-async function wordGenRequest(path, body, timeoutMs = 20000) {
-    return wordGenFetch(wordGenBase(), path, body === null ? { method: "GET" } : {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-    }, timeoutMs);
-}
-
-// Hand a .gwm bundle to the bridge, which opens it with Genesis-WordGen's own loader.
-async function uploadWordGenModel(file) {
-    return wordGenFetch(wordGenBase(), "/model", {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream", "X-Model-Name": file.name },
-        body: file
-    }, 600000);
 }
 
 const wordGenModelInput = document.getElementById("wordGenModelInput");
@@ -4780,11 +4728,9 @@ if (wordGenModelInput) {
     });
 }
 
-// Connect to a running bridge, upload the chosen .gwm model file if there is one,
-// and read what the model counts.
+// Open the chosen .gwm file in this page and make it the answering model.
 async function loadWordGenModel() {
     const modalStatus = document.getElementById("customModelConfirmStatus");
-    const urlInput = document.getElementById("wordGenUrlInput");
     const setStatus = (text, colour) => {
         [document.getElementById("wordGenStatus"), modalStatus].forEach(el => {
             if (!el) return;
@@ -4793,30 +4739,29 @@ async function loadWordGenModel() {
         });
     };
 
-    wordGenEndpoint = ((urlInput && urlInput.value.trim()) || WORDGEN_DEFAULT_ENDPOINT).replace(/\/+$/, "");
-    setStatus("Contacting the local WordGen bridge...", "var(--text-secondary, #888)");
+    if (!wordGenModelFile) {
+        setStatus("Choose a .gwm model file first.", "#ef4444");
+        return;
+    }
+    if (!window.GWM) {
+        setStatus("The WordGen runtime is not available. Reload the page and try again.", "#ef4444");
+        return;
+    }
+
+    setStatus("Preparing the WordGen runtime...", "var(--text-secondary, #888)");
     if (customModelConfirmOk) customModelConfirmOk.disabled = true;
     try {
-        let health = await wordGenRequest("/health", null, 25000);
-        if (!health || health.ok !== true) throw new Error("The bridge is running but the WordGen engine is not ready yet.");
-        if (wordGenModelFile) {
-            const size = (wordGenModelFile.size / 1024 / 1024).toFixed(1);
-            setStatus(`Uploading ${wordGenModelFile.name} (${size} MB) to the bridge...`, "var(--text-secondary, #888)");
-            health = await uploadWordGenModel(wordGenModelFile);
-            if (!health || health.ok !== true) throw new Error("The bridge could not load that model file.");
-        }
+        const health = await window.GWM.load(wordGenModelFile, (step) => {
+            setStatus(step, "var(--text-secondary, #888)");
+        });
         wordGenInfo = health;
-        wordGenSessionId = (window.crypto && crypto.randomUUID)
-            ? crypto.randomUUID()
-            : "sess-" + Date.now() + "-" + Math.random().toString(16).slice(2);
         isWordGenModelLoaded = true;
         isCustomModelLoaded = false;
         isOnnxModelLoaded = false;
         customModelFilterDisabled = customModelFilterToggle ? customModelFilterToggle.checked : false;
-        await DB.set("wordgenEndpoint", wordGenEndpoint);
         const label = `${health.name || "Genesis-WordGen"}${health.version ? " " + health.version : ""}`;
-        const modelLabel = health.model_file ? ` using ${health.model_file}` : "";
-        setStatus(`${label} connected${modelLabel}: ${wordGenCountLabel(health.capacity)} counted.`, "var(--green, #22c55e)");
+        const modelLabel = health.model_file ? ` from ${health.model_file}` : "";
+        setStatus(`${label} ready${modelLabel}: ${wordGenCountLabel(health.capacity)} counted.`, "var(--green, #22c55e)");
         updateModelInfoDisplay();
         updateThinkingUI();
         if (isDevMode) updateDevModalStatus();
@@ -4825,30 +4770,22 @@ async function loadWordGenModel() {
         }, 900);
     } catch (err) {
         isWordGenModelLoaded = false;
-        setStatus(err.message || "Could not reach the WordGen bridge.", "#ef4444");
+        setStatus(err.message || "That model file could not be loaded.", "#ef4444");
     } finally {
         if (customModelConfirmOk) customModelConfirmOk.disabled = false;
     }
 }
 
-// One WordGen turn. The engine keeps the dialogue state for the session id,
-// so only the new message has to be sent.
+// One WordGen turn: the engine keeps the dialogue state itself.
 async function generateWordGenResponse(input) {
-    if (!wordGenSessionId) {
-        wordGenSessionId = (window.crypto && crypto.randomUUID)
-            ? crypto.randomUUID()
-            : "sess-" + Date.now() + "-" + Math.random().toString(16).slice(2);
-    }
     const message = { role: "ai", text: "", isWordGen: true };
     let data;
     try {
-        data = await wordGenRequest("/chat", { message: input, session: wordGenSessionId }, 60000);
+        data = await window.GWM.chat(input);
     } catch (err) {
-        if (err.name === "AbortError") return message;
         message.text = `Genesis-WordGen could not answer that turn. ${err.message}`;
         return message;
     }
-    if (data.session) wordGenSessionId = data.session;
     if (data.capacity) wordGenInfo = Object.assign({}, wordGenInfo, { capacity: data.capacity });
     let text = (data.response || "").trim();
     if (!text) text = "Genesis-WordGen composed no words for that turn.";

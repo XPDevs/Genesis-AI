@@ -137,49 +137,42 @@ You type something, the system matches it against keys or patterns, and returns 
 
 Want to build your own model? Copy the structure, tweak the keys, and save as JSON, and you are done.
 
-## Genesis-WordGen (the local Python model)
+## Genesis-WordGen (.gwm models, run in your browser)
 
-Settings → Model → Upload Custom… → **Genesis-WordGen** chats with
-[XPDevs/Genesis-WordGen](https://github.com/XPDevs/Genesis-WordGen), the Python engine behind
+Settings → Model → Upload Custom… → **Genesis-WordGen** opens a portable model file from
+[XPDevs/Genesis-WordGen](https://github.com/XPDevs/Genesis-WordGen), the engine behind
 Genesis-SPT-7.0. That engine has no neural network and no pretrained weights: it parses your turn,
-plans a reply and speaks it one word at a time from counted token statistics (about 2.75 million
-counted cells, held as an interpolated 5-gram with absolute discounting).
+plans a reply and decides what to say, then speaks it one word at a time from counted token
+statistics (an interpolated 5-gram with absolute discounting).
 
-A static page cannot run Python, so the two meet at a small local bridge:
+Uploading the file is the whole setup:
+
+1. Settings → Model → Upload Custom…
+2. **Genesis-WordGen** tab
+3. Choose your `.gwm` file, then **Load .gwm Model**
+
+There is no server and nothing to install, and the file never leaves the tab. The engine is the real
+Genesis-WordGen package, vendored in `js/wordgen/` and running on Pyodide (CPython in WebAssembly);
+the first model you load downloads that runtime once (about 10 MB), after which a bundle opens in
+well under a second and a turn takes a few milliseconds.
+
+Build a bundle in the WordGen repository:
 
 ```shell
-git clone https://github.com/XPDevs/Genesis-WordGen.git
-python3 tools/wordgen_bridge.py --wordgen Genesis-WordGen
+python3 build_model.py --out models/my-model.gwm
 ```
 
-Then open the chat, pick **Genesis-WordGen** in the custom model loader and press **Connect to
-WordGen** (default bridge URL `http://127.0.0.1:8765`). Every message is one `/chat` request; the
-bridge keeps a Genesis-WordGen session per browser conversation, so its dialogue memory — the
-focus topic, your name, the question it asked — carries across turns. With reasoning enabled the
-reply also lists the engine's own decision trace. The first bridge start counts the engine's corpus
-(about half a minute); later starts reuse `.wordgen-cache/`.
+The bundle carries its own word list, knowledge records, vocabulary and counted cells, so the chat
+answers from that model's data, and its name and counted cells appear in Settings and in the status
+line. The engine keeps one conversation's dialogue state — the focus topic, your name, the question
+it asked — and starting a new chat clears it. With reasoning enabled the reply also lists the
+engine's own decision trace.
 
-### Using a .gwm model file
-
-A portable `.gwm` bundle made with `build_model.py` carries its own word list, knowledge records,
-vocabulary and counted cells, and it still needs the WordGen code to execute. So the loader takes
-the file: choose **Model file (.gwm)** in the Genesis-WordGen tab, then **Connect to WordGen**. The
-page uploads the bundle to the bridge, which opens it exactly as `main.py --model` does and hands
-every session the bundle's own data and statistics — the model name and its counted cells then show
-up in Settings and in the model label. Upload a different bundle any time; leave the box empty to
-chat with the default model. The bridge also accepts `--model FILE.gwm` at start-up.
-
-| Endpoint | What it does |
+| File | What it is |
 |---|---|
-| `GET /health` | Engine name, version, loaded model file and what it counts |
-| `POST /chat` | `{"message": "…", "session": "…"}` → reply, intent, token probabilities, trace |
-| `POST /model` | Raw `.gwm` bytes (name in `X-Model-Name`) → load that portable model file |
-| `POST /reset` | Forget one session's dialogue state |
-
-`tools/wordgen_bridge.py` uses only the Python standard library and the WordGen checkout you point
-it at (`--wordgen PATH`, or `WORDGEN_HOME`). Uploaded bundles are validated before they replace the
-running model, so a damaged file leaves the current model in place, and the bridge binds to
-`127.0.0.1` by default, so it is not exposed on your network.
+| `js/wordgen/` | the Genesis-WordGen engine, copied as-is from that repository (XPDevs) |
+| `js/gwm.js` | loads the Python runtime and a `.gwm` bundle, and exposes `GWM.load`/`GWM.chat` |
+| `js/gwm_runner.py` | the adapter that opens a bundle and answers turns inside the runtime |
 
 ## Error Messages
 
