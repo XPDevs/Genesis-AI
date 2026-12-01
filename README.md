@@ -159,16 +159,27 @@ focus topic, your name, the question it asked — carries across turns. With rea
 reply also lists the engine's own decision trace. The first bridge start counts the engine's corpus
 (about half a minute); later starts reuse `.wordgen-cache/`.
 
+### Using a .gwm model file
+
+A portable `.gwm` bundle made with `build_model.py` carries its own word list, knowledge records,
+vocabulary and counted cells, and it still needs the WordGen code to execute. So the loader takes
+the file: choose **Model file (.gwm)** in the Genesis-WordGen tab, then **Connect to WordGen**. The
+page uploads the bundle to the bridge, which opens it exactly as `main.py --model` does and hands
+every session the bundle's own data and statistics — the model name and its counted cells then show
+up in Settings and in the model label. Upload a different bundle any time; leave the box empty to
+chat with the default model. The bridge also accepts `--model FILE.gwm` at start-up.
+
 | Endpoint | What it does |
 |---|---|
-| `GET /health` | Engine name, version and what the loaded model counts |
+| `GET /health` | Engine name, version, loaded model file and what it counts |
 | `POST /chat` | `{"message": "…", "session": "…"}` → reply, intent, token probabilities, trace |
+| `POST /model` | Raw `.gwm` bytes (name in `X-Model-Name`) → load that portable model file |
 | `POST /reset` | Forget one session's dialogue state |
 
 `tools/wordgen_bridge.py` uses only the Python standard library and the WordGen checkout you point
-it at (`--wordgen PATH`, or `WORDGEN_HOME`), and `--model FILE.gwm` loads a portable WordGen model
-bundle instead of the project's own data. It binds to `127.0.0.1` by default, so it is not exposed
-on your network.
+it at (`--wordgen PATH`, or `WORDGEN_HOME`). Uploaded bundles are validated before they replace the
+running model, so a damaged file leaves the current model in place, and the bridge binds to
+`127.0.0.1` by default, so it is not exposed on your network.
 
 ## Error Messages
 

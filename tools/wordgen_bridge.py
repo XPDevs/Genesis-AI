@@ -12,6 +12,12 @@ Endpoints (all responses are JSON):
     GET  /health                 is the engine alive, and what does it count?
     POST /chat                   {"message": "...", "session": "..."} -> one turn
     POST /reset                  {"session": "..."} -> forget that dialogue state
+    POST /model                  raw .gwm bytes -> load that portable model file
+
+Loading a .gwm upload is how the "Genesis-WordGen" tab of the custom model
+loader uses a model file the user built with build_model.py: the bundle carries
+its own word list, knowledge records, vocabulary and counted cells, and this
+process opens it with Genesis-WordGen's own loader.
 
 Usage, from a Genesis-AI checkout next to a Genesis-WordGen checkout:
 
@@ -29,6 +35,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -40,6 +47,9 @@ from typing import Any
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_BODY_BYTES = 256 * 1024
+# A portable model is a ZIP of counts; the experimental bundle is about 74 MiB.
+MAX_MODEL_BYTES = 1024 * 1024 * 1024
+UPLOAD_CHUNK = 1024 * 1024
 
 
 class BridgeError(Exception):
@@ -83,6 +93,8 @@ class Model:
     def __init__(self, home: Path, model_path: str | None, max_sessions: int = 8) -> None:
         self.home = home
         self.model_path = model_path
+        self.bundle_path: Path | None = Path(model_path).expanduser().resolve() if model_path else None
+        self.bundle_manifest: dict[str, Any] = {}
         self.max_sessions = max_sessions
         self._engines: OrderedDict[str, Any] = OrderedDict()
         self._lock = threading.Lock()
@@ -112,13 +124,41 @@ class Model:
         self.version = getattr(wordgen, "__version__", "")
 
     def _new_engine(self) -> Any:
-        if self.model_path:
+        if self.bundle_path is not None:
             from wordgen.modelfile import load_engine
 
-            engine, _manifest, holder = load_engine(self.model_path)
+            engine, manifest, holder = load_engine(self.bundle_path)
             self._holder = holder
+            self.bundle_manifest = manifest
             return engine
         return self._Engine()
+
+    def load_bundle(self, path: Path) -> dict[str, Any]:
+        """Switch every session to a portable .gwm model file.
+
+        The bundle is validated before anything is replaced, so a damaged or
+        unsupported file leaves the running model in place.
+        """
+        from wordgen.modelfile import ModelFileError, read_manifest
+
+        try:
+            manifest = read_manifest(path)
+        except ModelFileError as exc:
+            raise BridgeError(str(exc)) from exc
+        previous = self.bundle_path
+        with self._lock:
+            self.bundle_path = path
+            self.bundle_manifest = manifest
+            self._engines.clear()
+        if previous is not None and previous != path and previous.parent.name.startswith("genesis-gwm-upload-"):
+            # The previous file came from this bridge's own upload folder.
+            import shutil
+
+            shutil.rmtree(previous.parent, ignore_errors=True)
+        probe = self.get("warmup")
+        self.capacity = _capabilities(probe)
+        self.capacity["bundle_cells"] = int(manifest.get("cells") or 0)
+        return self.health()
 
     def get(self, session: str) -> Any:
         with self._lock:
@@ -166,12 +206,24 @@ class Model:
         }
 
     def health(self) -> dict[str, Any]:
+        bundle = self.bundle_manifest or {}
         return {
             "ok": True,
             "engine": "Genesis-WordGen",
             "name": self.name,
             "version": self.version,
-            "model": self.model_path or "project data (data/ + grammar corpus)",
+            "model": str(self.bundle_path) if self.bundle_path else "project data (data/ + grammar corpus)",
+            "model_file": self.bundle_path.name if self.bundle_path else None,
+            "model_manifest": {
+                "format": bundle.get("format"),
+                "created": bundle.get("created"),
+                "engine": bundle.get("engine"),
+                "cells": bundle.get("cells"),
+                "contexts": bundle.get("contexts"),
+                "tokens": bundle.get("tokens"),
+                "vocabulary": bundle.get("vocabulary"),
+                "order": bundle.get("order"),
+            } if bundle else None,
             "capacity": self.capacity,
             "sessions": self.count(),
             "load_seconds": self.load_seconds,
@@ -187,7 +239,7 @@ def make_handler(model: Model) -> type[BaseHTTPRequestHandler]:
         def _cors(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Model-Name")
             self.send_header("Access-Control-Max-Age", "600")
 
         def _send(self, status: int, payload: dict[str, Any]) -> None:
@@ -215,6 +267,34 @@ def make_handler(model: Model) -> type[BaseHTTPRequestHandler]:
                 raise BridgeError("request body must be a JSON object")
             return data
 
+        def _save_upload(self) -> Path:
+            """Stream a raw .gwm body to a private temporary folder."""
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                raise BridgeError("an uploaded model must be sent with a Content-Length")
+            if length > MAX_MODEL_BYTES:
+                raise BridgeError("model file is too large", 413)
+            name = os.path.basename(self.headers.get("X-Model-Name") or "uploaded.gwm")
+            if not name.lower().endswith(".gwm"):
+                raise BridgeError("a model file must be a .gwm bundle")
+            folder = Path(tempfile.mkdtemp(prefix="genesis-gwm-upload-"))
+            destination = folder / name
+            remaining = length
+            try:
+                with destination.open("wb") as out:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(UPLOAD_CHUNK, remaining))
+                        if not chunk:
+                            raise BridgeError("the upload ended before the whole file arrived")
+                        out.write(chunk)
+                        remaining -= len(chunk)
+            except Exception:
+                import shutil
+
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+            return destination
+
         def log_message(self, fmt: str, *args: Any) -> None:
             sys.stderr.write("[bridge] %s\n" % (fmt % args))
 
@@ -235,6 +315,17 @@ def make_handler(model: Model) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
             try:
+                if path == "/model":
+                    uploaded = self._save_upload()
+                    try:
+                        health = model.load_bundle(uploaded)
+                    except Exception:
+                        import shutil
+
+                        shutil.rmtree(uploaded.parent, ignore_errors=True)
+                        raise
+                    self._send(200, health)
+                    return
                 data = self._body()
                 if path == "/chat":
                     message = str(data.get("message") or "").strip()

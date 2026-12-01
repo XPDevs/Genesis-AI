@@ -3396,6 +3396,7 @@ let wordGenEndpoint = WORDGEN_DEFAULT_ENDPOINT;
 let wordGenSessionId = null;
 let wordGenInfo = null;
 let wordGenAbort = null;
+let wordGenModelFile = null;
 
 function updateDevModalStatus() {
     if (!devModal || !devModal.style.display || devModal.style.display === 'none') return;
@@ -4713,22 +4714,13 @@ function wordGenCountLabel(capacity) {
     return cells + " cells";
 }
 
-// One JSON round trip to the bridge. GET when body is null, POST otherwise.
-async function wordGenRequest(path, body, timeoutMs = 20000) {
-    const base = (wordGenEndpoint || WORDGEN_DEFAULT_ENDPOINT).replace(/\/+$/, "");
+// One request to the bridge. GET when body is null, POST with a JSON body otherwise.
+async function wordGenFetch(base, path, options, timeoutMs) {
     const controller = new AbortController();
     wordGenAbort = controller;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        const res = await fetch(base + path, body === null ? {
-            method: "GET",
-            signal: controller.signal
-        } : {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-            signal: controller.signal
-        });
+        const res = await fetch(base + path, Object.assign({ signal: controller.signal }, options));
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `The bridge answered ${res.status}.`);
         return data;
@@ -4746,7 +4738,50 @@ async function wordGenRequest(path, body, timeoutMs = 20000) {
     }
 }
 
-// Connect to a running bridge and read what its model counts.
+function wordGenBase() {
+    return (wordGenEndpoint || WORDGEN_DEFAULT_ENDPOINT).replace(/\/+$/, "");
+}
+
+async function wordGenRequest(path, body, timeoutMs = 20000) {
+    return wordGenFetch(wordGenBase(), path, body === null ? { method: "GET" } : {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+    }, timeoutMs);
+}
+
+// Hand a .gwm bundle to the bridge, which opens it with Genesis-WordGen's own loader.
+async function uploadWordGenModel(file) {
+    return wordGenFetch(wordGenBase(), "/model", {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream", "X-Model-Name": file.name },
+        body: file
+    }, 600000);
+}
+
+const wordGenModelInput = document.getElementById("wordGenModelInput");
+if (wordGenModelInput) {
+    wordGenModelInput.addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        const nameEl = document.getElementById("wordGenModelName");
+        const box = document.getElementById("wordGenModelBox");
+        if (!file) return;
+        if (!/\.gwm$/i.test(file.name)) {
+            wordGenModelFile = null;
+            if (nameEl) nameEl.textContent = "Choose a .gwm model file";
+            return;
+        }
+        wordGenModelFile = file;
+        if (nameEl) nameEl.textContent = `${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)`;
+        if (box) {
+            box.style.borderColor = "var(--primary,#3b82f6)";
+            box.style.background = "rgba(59,130,246,0.05)";
+        }
+    });
+}
+
+// Connect to a running bridge, upload the chosen .gwm model file if there is one,
+// and read what the model counts.
 async function loadWordGenModel() {
     const modalStatus = document.getElementById("customModelConfirmStatus");
     const urlInput = document.getElementById("wordGenUrlInput");
@@ -4762,8 +4797,14 @@ async function loadWordGenModel() {
     setStatus("Contacting the local WordGen bridge...", "var(--text-secondary, #888)");
     if (customModelConfirmOk) customModelConfirmOk.disabled = true;
     try {
-        const health = await wordGenRequest("/health", null, 25000);
+        let health = await wordGenRequest("/health", null, 25000);
         if (!health || health.ok !== true) throw new Error("The bridge is running but the WordGen engine is not ready yet.");
+        if (wordGenModelFile) {
+            const size = (wordGenModelFile.size / 1024 / 1024).toFixed(1);
+            setStatus(`Uploading ${wordGenModelFile.name} (${size} MB) to the bridge...`, "var(--text-secondary, #888)");
+            health = await uploadWordGenModel(wordGenModelFile);
+            if (!health || health.ok !== true) throw new Error("The bridge could not load that model file.");
+        }
         wordGenInfo = health;
         wordGenSessionId = (window.crypto && crypto.randomUUID)
             ? crypto.randomUUID()
@@ -4774,7 +4815,8 @@ async function loadWordGenModel() {
         customModelFilterDisabled = customModelFilterToggle ? customModelFilterToggle.checked : false;
         await DB.set("wordgenEndpoint", wordGenEndpoint);
         const label = `${health.name || "Genesis-WordGen"}${health.version ? " " + health.version : ""}`;
-        setStatus(`${label} connected: ${wordGenCountLabel(health.capacity)} counted.`, "var(--green, #22c55e)");
+        const modelLabel = health.model_file ? ` using ${health.model_file}` : "";
+        setStatus(`${label} connected${modelLabel}: ${wordGenCountLabel(health.capacity)} counted.`, "var(--green, #22c55e)");
         updateModelInfoDisplay();
         updateThinkingUI();
         if (isDevMode) updateDevModalStatus();

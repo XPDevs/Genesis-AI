@@ -491,6 +491,15 @@ python3 tools/wordgen_bridge.py --wordgen Genesis-WordGen</pre>
           <p style="font-size:0.8em;opacity:0.6;margin:6px 0 0 0;">The first start counts the engine's own corpus (about half a minute); later starts reuse its cache. Python 3.10 or newer, nothing to install.</p>
         </div>
         <div style="margin: 12px 0;">
+          <div style="border:2px dashed var(--border,#444);border-radius:12px;padding:20px;cursor:pointer;text-align:center;" id="wordGenModelBox" onclick="document.getElementById('wordGenModelInput').click()">
+            <input type="file" id="wordGenModelInput" accept=".gwm" style="display:none;">
+            <div style="font-weight:bold;">Model file (.gwm)</div>
+            <div style="font-size:12px;color:#888;margin-top:2px;">Portable WordGen bundle, optional</div>
+            <div style="font-size:12px;color:var(--primary,#3b82f6);margin-top:4px;" id="wordGenModelName"></div>
+          </div>
+          <p style="font-size:0.8em;opacity:0.6;margin:8px 0 0 0;">Choose a model built with <code>build_model.py</code> to chat with that bundle instead of the engine's own data. The file is handed to your local bridge, which opens it the way <code>main.py --model</code> does. Leave it empty to use the default model.</p>
+        </div>
+        <div style="margin: 12px 0;">
           <label style="font-size:0.9em;opacity:0.8;display:block;margin-bottom:6px;">Bridge URL</label>
           <input type="text" id="wordGenUrlInput" value="http://127.0.0.1:8765" placeholder="http://127.0.0.1:8765" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);box-sizing:border-box;font-size:13px;">
         </div>
