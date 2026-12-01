@@ -1697,16 +1697,19 @@ function appendMessage(text, role, isNew = false, imageUrl = null, footerText = 
 
   const hasMath = /\{\\displaystyle|\$\$/.test(visibleText);
   const hasHTML = /<[a-z][\s\S]*>/i.test(visibleText);
-  const hasMarkdown = !hasHTML && typeof hasMarkdownSyntax === 'function' && hasMarkdownSyntax(visibleText);
+  const hasMarkdown = typeof hasMarkdownSyntax === 'function' && hasMarkdownSyntax(visibleText);
+  // Every model can answer in Markdown (Pollinations, custom, WordGen, …), so
+  // render it for all AI replies — including ones that mix Markdown with HTML.
+  const renderAsMarkdown = role === "ai" && (hasMarkdown || hasHTML) && typeof renderMarkdown === 'function';
 
   // Render Markdown to HTML for display, keep raw for copy
   let displayText = visibleText;
-  if (hasMarkdown) {
+  if (renderAsMarkdown) {
     displayText = renderMarkdown(visibleText);
   }
 
   let speechText = visibleText;
-  if (hasMarkdown && typeof stripMarkdown === 'function') {
+  if (renderAsMarkdown && typeof stripMarkdown === 'function') {
     speechText = stripMarkdown(visibleText);
   }
 
@@ -1843,7 +1846,8 @@ function appendMessage(text, role, isNew = false, imageUrl = null, footerText = 
     } else {
         aiState.firstTokenTime = Date.now();
         const onTextComplete = (fullText) => {
-            if (hasMarkdown) {
+            if (renderAsMarkdown) {
+                textSpan.classList.add('md');
                 textSpan.innerHTML = displayText;
             } else if (hasMath && window.katex) {
                 textSpan.textContent = "";
@@ -1925,7 +1929,8 @@ function appendMessage(text, role, isNew = false, imageUrl = null, footerText = 
         }
     }
   } else { 
-      if (hasMarkdown) {
+      if (renderAsMarkdown) {
+          textSpan.classList.add('md');
           textSpan.innerHTML = displayText;
       } else if (hasMath && window.katex) {
           renderTextWithMath(textSpan, visibleText);

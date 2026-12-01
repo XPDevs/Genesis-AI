@@ -503,12 +503,84 @@ function mergeMatches(texts) {
 }
 
 // --- MARKDOWN RENDERER ---
+// Covers the syntaxes models actually emit (CommonMark + GFM): headings,
+// lists, tables, fenced code, quotes, rules, emphasis, links, images, tasks.
 function hasMarkdownSyntax(text) {
   if (!text) return false;
-  return /(\*\*|__|`|^#{1,4}\s|^-\s|^\d+\.\s|^>\s|\[.+\]\(|!\[|~~)/m.test(text);
+  return /(\*\*|__|~~|`|^#{1,6}[ \t]|^[ \t]*[-*+][ \t]|^[ \t]*\d+\.[ \t]|^[ \t]*>[ \t]?|^[ \t]*\|.*\|[ \t]*$|^[ \t]*(```|~~~)|!?\[[^\]]*\]\([^)\s]*|^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$)/m.test(text);
 }
 
+// True once the vendored marked + DOMPurify scripts have loaded.
+function hasMarkdownEngine() {
+  return typeof window.marked !== 'undefined'
+    && typeof window.marked.parse === 'function'
+    && typeof window.DOMPurify !== 'undefined'
+    && typeof window.DOMPurify.sanitize === 'function';
+}
+
+// Renders Markdown from any model (Pollinations, custom, WordGen, …) to safe HTML.
+// Marked parses; DOMPurify removes anything executable so model output can never
+// inject scripts, event handlers or inline styles into the page.
 function renderMarkdown(text) {
+  if (!text) return '';
+  if (!hasMarkdownEngine()) return renderMarkdownFallback(text);
+
+  let html;
+  try {
+    html = window.marked.parse(String(text), { gfm: true, breaks: true });
+  } catch (err) {
+    console.warn('Markdown parse failed, using fallback renderer:', err);
+    return renderMarkdownFallback(text);
+  }
+
+  html = window.DOMPurify.sanitize(html, {
+    ADD_ATTR: ['target', 'rel', 'align', 'colspan', 'rowspan', 'loading', 'disabled', 'type', 'checked'],
+    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'textarea', 'select', 'button', 'meta', 'link', 'base'],
+    FORBID_ATTR: ['style']
+  });
+
+  const container = document.createElement('div');
+  container.innerHTML = html;
+
+  // Links open in a new tab without handing the opener to the target page.
+  container.querySelectorAll('a[href]').forEach((a) => {
+    const href = (a.getAttribute('href') || '').trim();
+    if (/^(javascript|data|vbscript):/i.test(href)) {
+      a.removeAttribute('href');
+      return;
+    }
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+  });
+
+  // Keep model-supplied images inside the bubble.
+  container.querySelectorAll('img').forEach((img) => {
+    const src = (img.getAttribute('src') || '').trim();
+    // Relative or junk sources only render a broken-image icon.
+    if (!/^(https?:\/\/|data:image\/)/i.test(src)) {
+      img.remove();
+      return;
+    }
+    img.setAttribute('loading', 'lazy');
+    img.setAttribute('referrerpolicy', 'no-referrer');
+    img.removeAttribute('width');
+    img.removeAttribute('height');
+  });
+
+  // Wide tables scroll instead of stretching the chat bubble.
+  container.querySelectorAll('table').forEach((table) => {
+    if (table.parentElement && table.parentElement.classList.contains('md-table')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'md-table';
+    table.parentNode.insertBefore(wrap, table);
+    wrap.appendChild(table);
+  });
+
+  return container.innerHTML;
+}
+
+// Regex renderer kept for the rare case the vendored scripts fail to load.
+function renderMarkdownFallback(text) {
   if (!text) return '';
 
   const hasMd = hasMarkdownSyntax(text);
