@@ -704,12 +704,19 @@ if (isMobile) {
 } else {
   await loadStyle('https://xpdevs.github.io/Genesis-AI/styles/ui.css');
 }
+  await loadStyle('https://xpdevs.github.io/Genesis-AI/styles/markdown.css');
   await loadScript('https://xpdevs.github.io/Genesis-AI/js/loading.js');
   
   document.body.style.visibility = 'visible';
   const uiElements = document.querySelectorAll('.sidebar, .chat-main');
   uiElements.forEach(el => el.style.display = 'flex');
   
+// Markdown engines for model output (vendored, pinned: marked + DOMPurify)
+await Promise.all([
+  loadScript('https://xpdevs.github.io/Genesis-AI/js/vendor/marked.min.js'),
+  loadScript('https://xpdevs.github.io/Genesis-AI/js/vendor/purify.min.js')
+]);
+
 await Promise.all([
   loadScript('https://xpdevs.github.io/Genesis-AI/js/type.js'),
   loadScript('https://xpdevs.github.io/Genesis-AI/js/greetings.js'),
