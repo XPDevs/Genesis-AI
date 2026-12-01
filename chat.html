@@ -431,6 +431,7 @@
       <div class="custom-model-tabs" style="display:flex;gap:0;margin-bottom:16px;background:rgba(127,127,127,0.1);border-radius:10px;overflow:hidden;border:1px solid var(--border,#444);">
         <div class="custom-model-tab active" data-mode="json" style="flex:1;padding:10px;text-align:center;cursor:pointer;font-size:13px;color:var(--text,#e0e0e0);transition:all .2s;background:var(--primary,#3b82f6);font-weight:600;">JSON Model</div>
         <div class="custom-model-tab" data-mode="onnx" style="flex:1;padding:10px;text-align:center;cursor:pointer;font-size:13px;color:#888;transition:all .2s;">Local ONNX Model</div>
+        <div class="custom-model-tab" data-mode="wordgen" style="flex:1;padding:10px;text-align:center;cursor:pointer;font-size:13px;color:#888;transition:all .2s;">Genesis-WordGen</div>
       </div>
 
       <div id="customModelTabJson">
@@ -477,6 +478,24 @@
           <input type="text" id="customSystemPromptInput" placeholder="System prompt (optional)..." style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);box-sizing:border-box;font-size:13px;">
           <p style="font-size:0.8em;opacity:0.6;margin:4px 0 0 0;">Optional system prompt used when chatting with this model.</p>
         </div>
+      </div>
+
+      <div id="customModelTabWordgen" style="display:none;">
+        <p style="font-size:13px;line-height:1.6;opacity:0.8;margin:0 0 12px;color:var(--text,#e0e0e0);">
+          <a href="https://github.com/XPDevs/Genesis-WordGen" target="_blank" rel="noopener" style="color:var(--primary,#3b82f6);">Genesis-WordGen</a> is the Python engine behind Genesis-SPT-7.0: no neural network, no pretrained weights, no external service. It parses your turn, decides what to say and composes the reply one word at a time from counted token statistics. A browser cannot run Python, so it reaches the chat through a small local bridge. Clone WordGen, start the bridge, then connect.
+        </p>
+        <div style="margin: 12px 0; padding: 12px; background: rgba(127,127,127,0.1); border-radius: 12px;">
+          <div style="font-weight: bold; margin-bottom: 6px;">Start the bridge first</div>
+          <pre style="margin:0;white-space:pre-wrap;font-size:11.5px;line-height:1.6;opacity:0.85;">git clone https://github.com/XPDevs/Genesis-WordGen.git
+python3 tools/wordgen_bridge.py --wordgen Genesis-WordGen</pre>
+          <p style="font-size:0.8em;opacity:0.6;margin:6px 0 0 0;">The first start counts the engine's own corpus (about half a minute); later starts reuse its cache. Python 3.10 or newer, nothing to install.</p>
+        </div>
+        <div style="margin: 12px 0;">
+          <label style="font-size:0.9em;opacity:0.8;display:block;margin-bottom:6px;">Bridge URL</label>
+          <input type="text" id="wordGenUrlInput" value="http://127.0.0.1:8765" placeholder="http://127.0.0.1:8765" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);box-sizing:border-box;font-size:13px;">
+        </div>
+        <div id="wordGenStatus" style="font-size:0.85em;margin:8px 0;color:var(--primary,#3b82f6);"></div>
+        <p style="font-size:0.8em;opacity:0.6;margin:4px 0 0 0;">Replies are produced by the local WordGen process; nothing about the conversation is sent anywhere else.</p>
       </div>
 
       <div style="margin:12px 0;display:flex;justify-content:space-between;align-items:center;">

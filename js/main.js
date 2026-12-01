@@ -690,6 +690,7 @@ function stopGeneration() {
     if (!aiState.isResponding) return;
     
     onnxStopFlag = true; // Stop ONNX generation if active
+    if (wordGenAbort) { try { wordGenAbort.abort(); } catch (e) {} wordGenAbort = null; } // Abandon the WordGen turn
     
     aiState.isResponding = false;
     if (window.speechSynthesis && window.speechSynthesis.speaking) {
@@ -2464,7 +2465,7 @@ function showWarningModal(message, onDismiss) {
 }
 
 function violatesRules(text) {
-  if (customModelFilterDisabled && (isCustomModelLoaded || isOnnxModelLoaded)) return false;
+  if (customModelFilterDisabled && (isCustomModelLoaded || isOnnxModelLoaded || isWordGenModelLoaded)) return false;
   if (!bannedWords.length) return false;
   if (!window.ContextEngine) {
     const lowerText = text.toLowerCase();
@@ -2689,6 +2690,11 @@ async function findResponses(input, history) {
   if (pollinationsEnabled) {
     const pollinationsMsg = await generatePollinationsResponse(input, history);
     if (pollinationsMsg) return pollinationsMsg;
+  }
+
+  // Genesis-WordGen: the local Python engine answers through its bridge
+  if (isWordGenModelLoaded) {
+    return await generateWordGenResponse(input);
   }
 
   // If ONNX local model is loaded, use local inference instead of JSON matching
@@ -3324,8 +3330,8 @@ async function sendMessage() {
 
         // Decode the AI's response before displaying
         if (botMsg && botMsg.text) {
-            // Pollinations replies are already finished text: leave them untouched
-            if (!botMsg.isPollinations) {
+            // Pollinations and WordGen replies are already finished text: leave them untouched
+            if (!botMsg.isPollinations && !botMsg.isWordGen) {
                 botMsg.text = window.tokenizer.decode(botMsg.text);
                 // Strip unwanted lines (e.g. generic motivational phrases)
                 if (typeof removeUnwantedLines === 'function') {
@@ -3383,11 +3389,19 @@ async function sendMessage() {
 // --- DEVELOPER MODE ---
 let isCustomModelLoaded = false;
 
+// Genesis-WordGen state (a local Python engine reached through tools/wordgen_bridge.py)
+const WORDGEN_DEFAULT_ENDPOINT = "http://127.0.0.1:8765";
+let isWordGenModelLoaded = false;
+let wordGenEndpoint = WORDGEN_DEFAULT_ENDPOINT;
+let wordGenSessionId = null;
+let wordGenInfo = null;
+let wordGenAbort = null;
+
 function updateDevModalStatus() {
     if (!devModal || !devModal.style.display || devModal.style.display === 'none') return;
     const vals = getModelDisplayValues();
     devCurrentModalName.textContent = vals.ver;
-    devCurrentModalMode.textContent = isCustomModelLoaded ? "Custom (Session)" : "Normal";
+    devCurrentModalMode.textContent = isWordGenModelLoaded ? "Genesis-WordGen (local)" : (isCustomModelLoaded ? "Custom (Session)" : "Normal");
     uploadStatus.textContent = "";
 }
 
@@ -3611,6 +3625,11 @@ function getModelDisplayValues() {
   if (pollinationsEnabled) {
     return { ver: `Pollinations (${pollinationsModel || POLLINATIONS_DEFAULT_MODEL})`, params: "Cloud" };
   }
+  if (isWordGenModelLoaded) {
+    const name = (wordGenInfo && wordGenInfo.name) || "Genesis-WordGen";
+    const version = wordGenInfo && wordGenInfo.version ? ` ${wordGenInfo.version}` : "";
+    return { ver: `${name}${version}`, params: wordGenCountLabel(wordGenInfo && wordGenInfo.capacity) };
+  }
   if (isOnnxModelLoaded) {
     return { ver: "Local ONNX Model", params: "Local" };
   }
@@ -3666,6 +3685,8 @@ async function switchModel(value) {
   if (aiState.isResponding) return;
   isCustomModelLoaded = false;
   isOnnxModelLoaded = false;
+  isWordGenModelLoaded = false;
+  wordGenSessionId = null;
   await DB.set("selectedModel", value);
   await loadModel(true);
   updateModelInfoDisplay();
@@ -3712,6 +3733,9 @@ if (modelSelect) {
 
     (async () => {
         modelSelect.value = await DB.get("selectedModel", defaultModel);
+        const savedEndpoint = await DB.get("wordgenEndpoint");
+        const wordGenInput = document.getElementById("wordGenUrlInput");
+        if (savedEndpoint && wordGenInput) wordGenInput.value = savedEndpoint;
     })();
 
     modelSelect.onchange = async () => {
@@ -3722,7 +3746,7 @@ if (modelSelect) {
                 customModelConfirmModal.style.display = 'flex';
             }
             setTimeout(() => { modelSelect.value = currentModel; }, 100);
-        } else if (selectedValue !== currentModel || isCustomModelLoaded || isOnnxModelLoaded) {
+        } else if (selectedValue !== currentModel || isCustomModelLoaded || isOnnxModelLoaded || isWordGenModelLoaded) {
             if (aiState.isResponding) return;
             // Sync desktop dropdown if visible
             if (window.innerWidth > 768) {
@@ -3801,7 +3825,7 @@ if (headerModelSelect) {
     }
 
     const currentModel = await DB.get("selectedModel", defaultModel);
-    if (value === currentModel && !isCustomModelLoaded && !isOnnxModelLoaded) {
+    if (value === currentModel && !isCustomModelLoaded && !isOnnxModelLoaded && !isWordGenModelLoaded) {
       headerModelSelect.classList.remove("open");
       return;
     }
@@ -4285,11 +4309,16 @@ document.querySelectorAll('.custom-model-tab').forEach(el => {
         activeCustomTab = el.dataset.mode;
         document.getElementById('customModelTabJson').style.display = activeCustomTab === 'json' ? 'block' : 'none';
         document.getElementById('customModelTabOnnx').style.display = activeCustomTab === 'onnx' ? 'block' : 'none';
+        const wordGenPanel = document.getElementById('customModelTabWordgen');
+        if (wordGenPanel) wordGenPanel.style.display = activeCustomTab === 'wordgen' ? 'block' : 'none';
         if (customModelConfirmOk) {
-            customModelConfirmOk.textContent = activeCustomTab === 'onnx' ? 'Load ONNX Model' : 'Load Model';
+            customModelConfirmOk.textContent = activeCustomTab === 'onnx' ? 'Load ONNX Model'
+                : activeCustomTab === 'wordgen' ? 'Connect to WordGen'
+                : 'Load Model';
             customModelConfirmOk.disabled = activeCustomTab === 'onnx';
         }
         customModelConfirmStatus.textContent = '';
+        if (document.getElementById('wordGenStatus')) document.getElementById('wordGenStatus').textContent = '';
         if (activeCustomTab === 'json') {
             customModelConfirmOk.disabled = false;
         }
@@ -4339,6 +4368,8 @@ if (customModelConfirmOk) {
         customModelFilterDisabled = customModelFilterToggle ? customModelFilterToggle.checked : false;
         if (activeCustomTab === 'onnx') {
             loadOnnxModel();
+        } else if (activeCustomTab === 'wordgen') {
+            loadWordGenModel();
         } else {
             applyPendingModel();
         }
@@ -4671,6 +4702,121 @@ async function generateOnnxResponse(input, history) {
         reply = 'The model couldn\'t generate that response. Please try again.';
     }
     return { role: 'ai', text: reply };
+}
+
+// --- Genesis-WordGen Local Bridge (Genesis-SPT-7.0) ---
+function wordGenCountLabel(capacity) {
+    const cells = capacity && (capacity.learned_units || capacity.cells);
+    if (!cells) return "Local";
+    if (cells >= 1000000) return (cells / 1000000).toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "M cells";
+    if (cells >= 1000) return (cells / 1000).toFixed(1).replace(/\.0$/, "") + "K cells";
+    return cells + " cells";
+}
+
+// One JSON round trip to the bridge. GET when body is null, POST otherwise.
+async function wordGenRequest(path, body, timeoutMs = 20000) {
+    const base = (wordGenEndpoint || WORDGEN_DEFAULT_ENDPOINT).replace(/\/+$/, "");
+    const controller = new AbortController();
+    wordGenAbort = controller;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const res = await fetch(base + path, body === null ? {
+            method: "GET",
+            signal: controller.signal
+        } : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: controller.signal
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `The bridge answered ${res.status}.`);
+        return data;
+    } catch (err) {
+        if (err.name === "AbortError") {
+            const aborted = new Error(aiState.isResponding ? "The WordGen bridge did not answer in time." : "The turn was stopped.");
+            aborted.name = "AbortError";
+            throw aborted;
+        }
+        if (err instanceof TypeError) throw new Error(`Cannot reach the WordGen bridge at ${base}. Start tools/wordgen_bridge.py and try again.`);
+        throw err;
+    } finally {
+        clearTimeout(timer);
+        if (wordGenAbort === controller) wordGenAbort = null;
+    }
+}
+
+// Connect to a running bridge and read what its model counts.
+async function loadWordGenModel() {
+    const modalStatus = document.getElementById("customModelConfirmStatus");
+    const urlInput = document.getElementById("wordGenUrlInput");
+    const setStatus = (text, colour) => {
+        [document.getElementById("wordGenStatus"), modalStatus].forEach(el => {
+            if (!el) return;
+            el.textContent = text;
+            el.style.color = colour || "var(--primary,#3b82f6)";
+        });
+    };
+
+    wordGenEndpoint = ((urlInput && urlInput.value.trim()) || WORDGEN_DEFAULT_ENDPOINT).replace(/\/+$/, "");
+    setStatus("Contacting the local WordGen bridge...", "var(--text-secondary, #888)");
+    if (customModelConfirmOk) customModelConfirmOk.disabled = true;
+    try {
+        const health = await wordGenRequest("/health", null, 25000);
+        if (!health || health.ok !== true) throw new Error("The bridge is running but the WordGen engine is not ready yet.");
+        wordGenInfo = health;
+        wordGenSessionId = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : "sess-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+        isWordGenModelLoaded = true;
+        isCustomModelLoaded = false;
+        isOnnxModelLoaded = false;
+        customModelFilterDisabled = customModelFilterToggle ? customModelFilterToggle.checked : false;
+        await DB.set("wordgenEndpoint", wordGenEndpoint);
+        const label = `${health.name || "Genesis-WordGen"}${health.version ? " " + health.version : ""}`;
+        setStatus(`${label} connected: ${wordGenCountLabel(health.capacity)} counted.`, "var(--green, #22c55e)");
+        updateModelInfoDisplay();
+        updateThinkingUI();
+        if (isDevMode) updateDevModalStatus();
+        setTimeout(() => {
+            if (isWordGenModelLoaded && customModelConfirmModal) customModelConfirmModal.style.display = "none";
+        }, 900);
+    } catch (err) {
+        isWordGenModelLoaded = false;
+        setStatus(err.message || "Could not reach the WordGen bridge.", "#ef4444");
+    } finally {
+        if (customModelConfirmOk) customModelConfirmOk.disabled = false;
+    }
+}
+
+// One WordGen turn. The engine keeps the dialogue state for the session id,
+// so only the new message has to be sent.
+async function generateWordGenResponse(input) {
+    if (!wordGenSessionId) {
+        wordGenSessionId = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : "sess-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+    }
+    const message = { role: "ai", text: "", isWordGen: true };
+    let data;
+    try {
+        data = await wordGenRequest("/chat", { message: input, session: wordGenSessionId }, 60000);
+    } catch (err) {
+        if (err.name === "AbortError") return message;
+        message.text = `Genesis-WordGen could not answer that turn. ${err.message}`;
+        return message;
+    }
+    if (data.session) wordGenSessionId = data.session;
+    if (data.capacity) wordGenInfo = Object.assign({}, wordGenInfo, { capacity: data.capacity });
+    let text = (data.response || "").trim();
+    if (!text) text = "Genesis-WordGen composed no words for that turn.";
+    if (showReasoning && Array.isArray(data.trace) && data.trace.length) {
+        const intent = data.intent && data.intent.name ? data.intent.name : "turn";
+        const steps = data.trace.slice(0, 10).map(step => `- ${step.stage}: ${step.result}`);
+        text += `\n\nWordGen reasoning (${intent}):\n${steps.join("\n")}`;
+    }
+    message.text = text;
+    return message;
 }
 
 window.handleGoogleCredentialResponse = async function(response) {
