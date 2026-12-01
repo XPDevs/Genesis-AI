@@ -482,20 +482,18 @@
 
       <div id="customModelTabWordgen" style="display:none;">
         <p style="font-size:13px;line-height:1.6;opacity:0.8;margin:0 0 12px;color:var(--text,#e0e0e0);">
-          <a href="https://github.com/XPDevs/Genesis-WordGen" target="_blank" rel="noopener" style="color:var(--primary,#3b82f6);">Genesis-WordGen</a> is the Python engine behind Genesis-SPT-7.0: no neural network, no pretrained weights, no external service. It parses your turn, decides what to say and composes the reply one word at a time from counted token statistics. A browser cannot run Python, so it reaches the chat through a small local bridge. Clone WordGen, start the bridge, then connect.
+          <a href="https://github.com/XPDevs/Genesis-WordGen" target="_blank" rel="noopener" style="color:var(--primary,#3b82f6);">Genesis-WordGen</a> is the engine behind Genesis-SPT-7.0: no neural network, no pretrained weights, no external service. It parses your turn, decides what to say and composes the reply one word at a time from counted token statistics. Upload one of its model files and it runs right here in the page.
         </p>
-        <div style="margin: 12px 0; padding: 12px; background: rgba(127,127,127,0.1); border-radius: 12px;">
-          <div style="font-weight: bold; margin-bottom: 6px;">Start the bridge first</div>
-          <pre style="margin:0;white-space:pre-wrap;font-size:11.5px;line-height:1.6;opacity:0.85;">git clone https://github.com/XPDevs/Genesis-WordGen.git
-python3 tools/wordgen_bridge.py --wordgen Genesis-WordGen</pre>
-          <p style="font-size:0.8em;opacity:0.6;margin:6px 0 0 0;">The first start counts the engine's own corpus (about half a minute); later starts reuse its cache. Python 3.10 or newer, nothing to install.</p>
-        </div>
         <div style="margin: 12px 0;">
-          <label style="font-size:0.9em;opacity:0.8;display:block;margin-bottom:6px;">Bridge URL</label>
-          <input type="text" id="wordGenUrlInput" value="http://127.0.0.1:8765" placeholder="http://127.0.0.1:8765" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);box-sizing:border-box;font-size:13px;">
+          <div style="border:2px dashed var(--border,#444);border-radius:12px;padding:20px;cursor:pointer;text-align:center;" id="wordGenModelBox" onclick="document.getElementById('wordGenModelInput').click()">
+            <input type="file" id="wordGenModelInput" accept=".gwm" style="display:none;">
+            <div style="font-weight:bold;">Model file (.gwm)</div>
+            <div style="font-size:12px;color:#888;margin-top:2px;">Portable WordGen bundle</div>
+            <div style="font-size:12px;color:var(--primary,#3b82f6);margin-top:4px;" id="wordGenModelName"></div>
+          </div>
+          <p style="font-size:0.8em;opacity:0.6;margin:8px 0 0 0;">Choose a <code>.gwm</code> file built with <code>build_model.py</code>. It carries its own words, knowledge and counted cells, and is opened and run in this browser tab. The first model you load fetches the Python runtime once (about 10 MB); your file is never uploaded anywhere.</p>
         </div>
         <div id="wordGenStatus" style="font-size:0.85em;margin:8px 0;color:var(--primary,#3b82f6);"></div>
-        <p style="font-size:0.8em;opacity:0.6;margin:4px 0 0 0;">Replies are produced by the local WordGen process; nothing about the conversation is sent anywhere else.</p>
       </div>
 
       <div style="margin:12px 0;display:flex;justify-content:space-between;align-items:center;">
@@ -717,6 +715,7 @@ await Promise.all([
   loadScript('https://xpdevs.github.io/Genesis-AI/js/greetings.js'),
   loadScript('https://xpdevs.github.io/Genesis-AI/js/fa.js'),
   loadScript('https://xpdevs.github.io/Genesis-AI/js/context.js'),
+  loadScript('https://xpdevs.github.io/Genesis-AI/js/gwm.js'),
   loadScript('https://xpdevs.github.io/Genesis-AI/js/main.js'),
   loadScript('https://xpdevs.github.io/Genesis-AI/js/summarise.js'),
   loadScript('https://xpdevs.github.io/Genesis-AI/js/calc.js'),
