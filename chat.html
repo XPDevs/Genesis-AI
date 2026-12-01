@@ -300,6 +300,25 @@
           <span class="slider"></span>
         </label>
       </div>
+      <div style="margin: 20px 0 8px 0; padding-top: 15px; border-top: 1px dashed var(--border, #444);">
+        <span style="font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.6;">Experimental</span>
+      </div>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin: 10px 0 5px 0;">
+        <span>Pollinations AI <span class="help-icon" data-help="pollinations">?</span></span>
+        <label class="toggle">
+          <input type="checkbox" id="pollinationsToggle">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <p id="pollinationsStatus" style="font-size: 0.8em; opacity: 0.7; margin: 0 0 10px 0; display: none;">Replies will come from text.pollinations.ai instead of the local JSON model.</p>
+      <div id="pollinationsModelRow" style="display: none; justify-content: space-between; align-items: center; margin: 10px 0 15px 0;">
+        <span>Pollinations Model <span class="help-icon" data-help="pollinations-model">?</span></span>
+        <input type="text" id="pollinationsModelSelect" list="pollinationsModelOptions" placeholder="openai" style="padding: 8px; border-radius: 8px; border: 1px solid var(--border, #444); background: var(--input-bg, #222); color: var(--text, #fff); max-width: 160px; box-sizing: border-box;">
+        <datalist id="pollinationsModelOptions">
+          <option value="openai"></option>
+          <option value="openai-fast"></option>
+        </datalist>
+      </div>
       <div style="display: flex; justify-content: space-between; align-items: center; margin: 25px 0;">
         <span>AI Model <span class="help-icon" data-help="ai-modal">?</span></span>
         <select id="modelSelect" style="padding: 8px; border-radius: 8px; border: 1px solid var(--border, #444); background: var(--input-bg, #222); color: var(--text, #fff); max-width: 200px;">
